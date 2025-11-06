@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"/>
+  <title>3D Skin Game — Demo</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root{--bg:#0b1020;--panel:rgba(10,12,20,0.85);--accent:#29b6f6;--text:#e6f0ff}
+    html,body{height:100%;margin:0;background:var(--bg);font-family:Inter,Arial,Helvetica,sans-serif;color:var(--text);}
+    #container{width:100%;height:100%;position:relative;overflow:hidden;}
+    canvas{display:block;}
+    .ui {
+      position:absolute; z-index:20; left:12px; top:12px;
+      background:var(--panel); padding:12px; border-radius:10px; min-width:220px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.6);
+    }
+    .ui h2{margin:0 0 8px 0; font-size:18px;}
+    .row{display:flex;gap:6px;margin:6px 0;}
+    .btn{
+      background:transparent;border:1px solid rgba(255,255,255,0.08);color:var(--text);
+      padding:8px 10px;border-radius:8px;cursor:pointer;font-size:14px;
+    }
+    .btn.primary{background:var(--accent);color:#012; border:0;}
+    .input{padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:var(--text);width:100%}
+    #menu{position:absolute;right:12px;top:12px;background:var(--panel);padding:12px;border-radius:10px;z-index:20;min-width:220px}
+    .skin-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}
+    .skin-item{height:44px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:13px;color:#021;cursor:pointer;border:2px solid rgba(255,255,255,0.04)}
+    .skin-item.locked{opacity:0.5;cursor:default}
+    .topbar{position:absolute;left:50%;transform:translateX(-50%);top:12px;background:rgba(0,0,0,0.35);padding:8px 12px;border-radius:999px;z-index:20}
+    .small{font-size:13px;color:#cfe}
+    .hint{font-size:12px;color:#9fb;}
+    footer { position:absolute;left:12px;bottom:12px;color:#9aa; font-size:12px; z-index:20; }
+  </style>
+</head>
+<body>
+  <div id="container"></div>
+
+  <!-- UI -->
+  <div id="leftUI" class="ui">
+    <h2>3D Skin Game</h2>
+    <div id="profileArea">
+      <input id="nickInput" class="input" placeholder="Введите ник (без пароля)" />
+      <div class="row">
+        <button id="btnLogin" class="btn primary">Войти</button>
+        <button id="btnGuest" class="btn">Войти как гость</button>
+      </div>
+      <div id="profileInfo" style="display:none;">
+        <div class="small">Ник: <span id="nickText"></span></div>
+        <div class="small">Монеты: <b id="balanceText"></b></div>
+        <div style="margin-top:8px">
+          <button id="btnPlay" class="btn primary">Play</button>
+          <button id="btnSkins" class="btn">Skins</button>
+        </div>
+      </div>
+      <div id="notLogged" class="hint" style="margin-top:8px">Войдите, чтобы сохранять прогресс в этом браузере.</div>
+    </div>
+  </div>
+
+  <div id="menu" style="display:none">
+    <h2>МЕНЮ</h2>
+    <div class="row">
+      <button id="btnToPlay" class="btn primary">Играть</button>
+      <button id="btnToShop" class="btn">Магазин</button>
+      <button id="btnLogout" class="btn">Выйти</button>
+    </div>
+    <div style="margin-top:8px"><div class="small">Инструкция:</div>
+      <div class="hint">WASD — движение • Мышь — поворот камеры • В магазине — покупай скины</div>
+    </div>
+  </div>
+
+  <div class="topbar" id="topbar" style="display:none;">
+    <span id="topNick" class="small"></span> &nbsp; • &nbsp; <span id="topCoins" class="small"></span>
+  </div>
+
+  <div id="skinsPanel" class="ui" style="display:none; right:12px;">
+    <h2>Скины</h2>
+    <div class="skin-grid" id="skinGrid"></div>
+    <div style="margin-top:8px">
+      <button id="btnBackFromSkins" class="btn">Назад</button>
+    </div>
+  </div>
+
+  <div id="shopPanel" class="ui" style="display:none; right:12px;">
+    <h2>Магазин</h2>
+    <div class="small">Нажимай <b>Play → Earn</b> чтобы заработать монеты, затем покупай скины.</div>
+    <div style="margin-top:8px" id="shopItems"></div>
+    <div style="margin-top:8px"><button id="btnBackFromShop" class="btn">Назад</button></div>
+  </div>
+
+  <footer>Готово к деплою на GitHub Pages — просто положи этот файл в репозиторий и включи Pages.</footer>
+
+  <!-- Three.js -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
+
+  <script>
+  // ------------- Game data & storage -------------
+  const STORAGE_KEY = 'three_skin_game_v1';
+  const DEFAULT_STATE = {
+    nick: null,
+    balance: 50, // стартовые монеты
+    owned: [0], // default skin 0 owned
+    equipped: 0
+  };
+
+  let state = loadState();
+
+  function loadState(){
+    try{
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(!raw) return {...DEFAULT_STATE};
+      const parsed = JSON.parse(raw);
+      return Object.assign({}, DEFAULT_STATE, parsed);
+    } catch(e){ return {...DEFAULT_STATE}; }
+  }
+  function saveState(){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    refreshUI();
+  }
+
+  // 20 скинов — каждый с ценой (0 = бесплат)
+  const SKINS = Array.from({length:20}).map((_,i)=>({
+    id: i,
+    price: i===0?0: (i<6?20: i<12?50: i<17?120: 350), // tiered prices, some expensive
+    color: hsvToHex(i/20, 0.8, 0.9),
+    name: 'Skin #' + i
+  }));
+
+  // ------------- UI logic -------------
+  const nickInput = document.getElementById('nickInput');
+  const btnLogin = document.getElementById('btnLogin');
+  const btnGuest = document.getElementById('btnGuest');
+  const profileInfo = document.getElementById('profileInfo');
+  const notLogged = document.getElementById('notLogged');
+  const nickText = document.getElementById('nickText');
+  const balanceText = document.getElementById('balanceText');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnSkins = document.getElementById('btnSkins');
+  const menu = document.getElementById('menu');
+  const btnToPlay = document.getElementById('btnToPlay');
+  const btnToShop = document.getElementById('btnToShop');
+  const btnLogout = document.getElementById('btnLogout');
+  const topbar = document.getElementById('topbar');
+  const topNick = document.getElementById('topNick');
+  const topCoins = document.getElementById('topCoins');
+  const skinsPanel = document.getElementById('skinsPanel');
+  const skinGrid = document.getElementById('skinGrid');
+  const btnBackFromSkins = document.getElementById('btnBackFromSkins');
+  const shopPanel = document.getElementById('shopPanel');
+  const shopItems = document.getElementById('shopItems');
+  const btnBackFromShop = document.getElementById('btnBackFromShop');
+
+  btnLogin.onclick = ()=> {
+    const nick = nickInput.value.trim();
+    if(!nick){ alert('Введи ник'); return; }
+    state.nick = nick;
+    saveState();
+    refreshUI();
+    alert('Войти как ' + nick);
+  };
+  btnGuest.onclick = ()=> {
+    state.nick = 'Guest_' + Math.floor(Math.random()*9999);
+    saveState(); refreshUI();
+    alert('Вошёл как гость: ' + state.nick);
+  };
+  btnLogout.onclick = ()=> {
+    if(confirm('Выйти и очистить ник (прогресс останется)?')) {
+      state.nick = null; saveState(); refreshUI();
+    }
+  };
+
+  btnPlay.onclick = ()=> openMenuForPlay();
+  btnToPlay.onclick = ()=> openMenuForPlay();
+  btnSkins.onclick = ()=> showSkinsPanel();
+  btnBackFromSkins.onclick = ()=> { skinsPanel.style.display='none'; menu.style.display='block'; }
+  btnToShop.onclick = ()=> showShopPanel();
+  btnBackFromShop.onclick = ()=> { shopPanel.style.display='none'; menu.style.display='block'; }
+
+  function refreshUI(){
+    if(state.nick){
+      profileInfo.style.display='block';
+      notLogged.style.display='none';
+      nickText.textContent = state.nick;
+      balanceText.textContent = state.balance;
+      menu.style.display='block';
+      topbar.style.display='block';
+      topNick.textContent = state.nick;
+      topCoins.textContent = 'Coins: ' + state.balance;
+    } else {
+      profileInfo.style.display='none';
+      notLogged.style.display='block';
+      menu.style.display='none';
+      topbar.style.display='none';
+    }
+    renderSkinsGrid();
+    renderShopItems();
+  }
+
+  // ------------- Skins UI -------------
+  function renderSkinsGrid(){
+    skinGrid.innerHTML = '';
+    SKINS.forEach(s=>{
+      const div = document.createElement('div');
+      div.className = 'skin-item' + (state.owned.includes(s.id)?'':' locked');
+      div.title = s.name + (s.price?(' — ' + s.price + ' coins'):' (free)');
+      div.style.background = s.color;
+      div.textContent = (state.equipped===s.id? '✓':'') + (state.owned.includes(s.id)? s.name : 'Locked');
+      div.onclick = ()=> {
+        if(state.owned.includes(s.id)){
+          state.equipped = s.id; saveState();
+          applySkinToPlayer(s.id);
+        } else {
+          alert('Скин закрыт. Купи его в магазине.');
+        }
+      };
+      skinGrid.appendChild(div);
+    });
+  }
+
+  // Shop items (same skins with buy buttons)
+  function renderShopItems(){
+    shopItems.innerHTML = '';
+    SKINS.forEach(s=>{
+      if(s.id===0) return; // skip default free
+      const row = document.createElement('div');
+      row.style.display='flex'; row.style.alignItems='center'; row.style.justifyContent='space-between';
+      row.style.marginTop='8px';
+      const left = document.createElement('div'); left.style.display='flex'; left.style.alignItems='center';
+      const swatch = document.createElement('div'); swatch.style.width='36px'; swatch.style.height='36px'; swatch.style.background=s.color; swatch.style.borderRadius='6px'; swatch.style.marginRight='10px';
+      left.appendChild(swatch);
+      const title = document.createElement('div'); title.textContent = s.name + ' — ' + s.price + 'c';
+      left.appendChild(title);
+      const right = document.createElement('div');
+      const btn = document.createElement('button'); btn.className='btn';
+      if(state.owned.includes(s.id)) { btn.textContent='Owned'; btn.disabled=true; }
+      else btn.textContent='Buy';
+      btn.onclick = ()=> {
+        if(state.owned.includes(s.id)) return;
+        if(state.balance < s.price){ alert('Недостаточно монет'); return; }
+        if(confirm('Купить ' + s.name + ' за ' + s.price + ' монет?')){
+          state.balance -= s.price; state.owned.push(s.id); state.equipped = s.id; saveState(); applySkinToPlayer(s.id);
+        }
+      };
+      right.appendChild(btn);
+      row.appendChild(left); row.appendChild(right);
+      shopItems.appendChild(row);
+    });
+  }
+
+  // ------------- 3D Scene -------------
+  const container = document.getElementById('container');
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 1000);
+  camera.position.set(0, 3, 6);
+
+  const renderer = new THREE.WebGLRenderer({antialias:true});
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.setClearColor(0x0b1020);
+  container.appendChild(renderer.domElement);
+
+  // lights
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x222222, 0.9);
+  scene.add(hemi);
+  const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+  dir.position.set(5,10,7);
+  scene.add(dir);
+
+  // ground
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(40,40), new THREE.MeshStandardMaterial({color:0x0d1220}));
+  ground.rotation.x = -Math.PI/2; ground.position.y = -1.2;
+  scene.add(ground);
+
+  // player: group with body (sphere) and simple eyes
+  const player = new THREE.Group();
+  const bodyGeo = new THREE.SphereGeometry(0.8, 32, 32);
+  const bodyMat = new THREE.MeshStandardMaterial({color:SKINS[state.equipped].color});
+  const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+  player.add(bodyMesh);
+  // eyes
+  const eyeGeo = new THREE.SphereGeometry(0.08, 8,8);
+  const leftEye = new THREE.Mesh(eyeGeo, new THREE.MeshStandardMaterial({color:0x000000}));
+  const rightEye = leftEye.clone();
+  leftEye.position.set(-0.25,0.12,0.7); rightEye.position.set(0.25,0.12,0.7);
+  player.add(leftEye); player.add(rightEye);
+  player.position.set(0,0,0);
+  scene.add(player);
+
+  // small obstacles / coins as floating cubes for the 'earn' mini-game
+  const coins = [];
+  function spawnCoins(n=6){
+    // clear old
+    coins.forEach(c=>scene.remove(c.mesh));
+    coins.length=0;
+    for(let i=0;i<n;i++){
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.25,0.25,0.25),
+        new THREE.MeshStandardMaterial({color:0xffd54f}));
+      m.position.set((Math.random()-0.5)*8, Math.random()*1+0.2, (Math.random()-0.5)*8);
+      scene.add(m);
+      coins.push({mesh:m, collected:false});
+    }
+  }
+
+  // Controls: simple WASD movement and OrbitControls for camera
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enablePan = false; controls.enableZoom = true; controls.target.set(0,0.5,0);
+  let move = {f:0,b:0,l:0,r:0};
+  window.addEventListener('keydown', e=> {
+    if(e.key==='w' || e.key==='ArrowUp') move.f=1;
+    if(e.key==='s' || e.key==='ArrowDown') move.b=1;
+    if(e.key==='a' || e.key==='ArrowLeft') move.l=1;
+    if(e.key==='d' || e.key==='ArrowRight') move.r=1;
+  });
+  window.addEventListener('keyup', e=> {
+    if(e.key==='w' || e.key==='ArrowUp') move.f=0;
+    if(e.key==='s' || e.key==='ArrowDown') move.b=0;
+    if(e.key==='a' || e.key==='ArrowLeft') move.l=0;
+    if(e.key==='d' || e.key==='ArrowRight') move.r=0;
+  });
+
+  // Apply skin to the player mesh
+  function applySkinToPlayer(id){
+    const skin = SKINS.find(s=>s.id===id);
+    if(!skin) return;
+    bodyMesh.material.color = new THREE.Color(skin.color);
+    // small visual change for expensive skins (gloss)
+    bodyMesh.material.roughness = (skin.price>=120 ? 0.2 : 0.6);
+    bodyMesh.material.needsUpdate = true;
+    saveState();
+  }
+  applySkinToPlayer(state.equipped);
+
+  // Resize handling
+  window.addEventListener('resize', ()=> {
+    camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+
+  // Main loop
+  let last = performance.now();
+  function animate(now=0){
+    const dt = Math.min(0.06,(now-last)/1000); last = now;
+    // move player
+    const speed = 3;
+    let dx = (move.r - move.l) * speed * dt;
+    let dz = (move.b - move.f) * speed * dt;
+    player.position.x += dx; player.position.z += dz;
+    // camera follow
+    const camTarget = new THREE.Vector3().copy(player.position).add(new THREE.Vector3(0,1.2,0));
+    controls.target.lerp(camTarget, 0.12);
+    controls.update();
+
+    // rotate body slowly
+    player.rotation.y += 0.5 * dt;
+
+    // coin collection check
+    for(const c of coins){
+      if(c.collected) continue;
+      const d2 = c.mesh.position.distanceToSquared(player.position);
+      if(d2 < 0.6){
+        c.collected = true;
+        // animate removal
+        scene.remove(c.mesh);
+        state.balance += 5; // each coin = 5 coins
+        saveState();
+      }
+    }
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(animate);
+  }
+  animate();
+
+  // ------------- Game flow & mini-game -------------
+  // Open play menu with options: Earn (spawn coins) or Free roam
+  function openMenuForPlay(){
+    if(!state.nick){ if(!confirm('Ты не вошёл — сохранить прогресс нельзя. Играть как гость?')) return; state.nick = 'Guest_'+Math.floor(Math.random()*9999); saveState(); }
+    const choice = confirm('Нажми OK для режима "Earn" (заработать монеты), Отмена — свободный режим.');
+    if(choice){
+      spawnCoins(10);
+      alert('Поймай монеты — каждая даёт 5 монет!');
+    } else {
+      spawnCoins(0); // remove coins
+      alert('Свободный режим. Управление: WASD, мышь — камера.');
+    }
+  }
+
+  // Show skins panel
+  function showSkinsPanel(){
+    skinsPanel.style.display='block'; menu.style.display='none';
+    renderSkinsGrid();
+  }
+
+  // Show shop
+  function showShopPanel(){
+    shopPanel.style.display='block'; menu.style.display='none';
+    renderShopItems();
+  }
+
+  // utility: HSV to hex string
+  function hsvToHex(h, s, v){
+    let r,g,b;
+    let i = Math.floor(h*6);
+    let f = h*6 - i;
+    let p = v*(1 - s);
+    let q = v*(1 - f*s);
+    let t = v*(1 - (1 - f)*s);
+    switch(i % 6){
+      case 0: r=v; g=t; b=p; break;
+      case 1: r=q; g=v; b=p; break;
+      case 2: r=p; g=v; b=t; break;
+      case 3: r=p; g=q; b=v; break;
+      case 4: r=t; g=p; b=v; break;
+      case 5: r=v; g=p; b=q; break;
+    }
+    return '#' + [r,g,b].map(x => Math.round(x*255).toString(16).padStart(2,'0')).join('');
+  }
+
+  // initial UI render
+  refreshUI();
+
+  // quick keyboard shortcut: S to open skins
+  window.addEventListener('keydown', e=> { if(e.key==='s') showSkinsPanel(); });
+
+  // ------------- End of script -------------
+  </script>
+</body>
+</html>
